@@ -259,7 +259,7 @@ html_proc_raw_meta_tags = dict( # first match sets the value
 		ts='article:published_time article:modified_time build-timestamp' ).items()
 	for tag in v.split() )
 
-def html_proc_raw_meta(p, meta):
+def html_proc_raw_meta(p, meta, ts_singlefile=False):
 	'Parse any interesting metadata straight from html file via regexps and lxml'
 	src, fallbacks = p.read_text(), list()
 	if ( (lines := src.splitlines())[0].strip().endswith('<!--') # SingleFile metadata header
@@ -269,7 +269,9 @@ def html_proc_raw_meta(p, meta):
 			if not (m := re.fullmatch(
 				r'(?i)\s*(url|saved date):\s+(.*?)\s*', line )): continue
 			if (k := m[1].lower()) == 'url' and not meta.get(k): meta[k] = m[2]
-			elif k == 'saved date': fallbacks.append(('ts', m[2])) # prefer published-ts over saved
+			elif k == 'saved date':
+				if ts_singlefile: meta.ts = m[2]
+				else: fallbacks.append(('ts', m[2])) # prefer published-ts over saved
 	with cl.suppress(lx.ParserError): # meta/link tags from html head
 		doc = lxhtml.document_fromstring(src, lxhtml.HTMLParser())
 		head = (doc.xpath('./head') or doc.xpath('.//head') or [doc])[0]
@@ -317,7 +319,6 @@ def html_proc_rdrview(p, rdrview, pandoc, pr_out, pr_err):
 		f'ERROR: rdrview failed to process file (try --ph/--pandoc-html) [ {p} ]' )
 	body = sp.run([*rdrview.conv, '--', p], stdout=sp.PIPE, check=True).stdout.decode()
 	if rdrview.check: html_proc_rdrview_sanity_checks(body, p, rdrview, pandoc, pr_out)
-	html_proc_raw_meta(p, meta)
 	return body, meta
 
 def html_proc_pandoc(p, pandoc):
@@ -325,8 +326,7 @@ def html_proc_pandoc(p, pandoc):
 		'--from=html', '--to=gfm-raw_html', '--', p ], stdout=sp.PIPE, check=True)
 	proc = sp.run([ *pandoc.bin, '--embed-resources=true',
 		'--from=gfm', '--to=html' ], input=proc.stdout, stdout=sp.PIPE, check=True)
-	html_proc_raw_meta(p, meta := adict())
-	return proc.stdout.decode(), meta
+	return proc.stdout.decode(), adict()
 
 
 def file_prefix_strip(names):
@@ -448,6 +448,10 @@ def main(args=None):
 			option and "pandoc" tool/binary available via PATH, auto-disabled otherwise.'''))
 	group.add_argument('-H', '--no-header', action='store_true', help=dd('''
 		Do not add title/URL/other-metadata header block to resulting HTML body.'''))
+	group.add_argument('--sft', '--singlefile-time', action='store_true', help=dd('''
+		Use timestamp from header that SingleFile browser addon adds to a file (when it's saved),
+			instead of any internal timestamps set by page author or publishing softrware.
+		Can be useful for ordering series of files manually for -t/--tag-name-prefix'''))
 
 	group = parser.add_argument_group('Image processing')
 	group.add_argument('--img-strip', action='store_true',
@@ -520,6 +524,7 @@ def main(args=None):
 		if pr := pp.input[n]: pr(p.read_text().strip())
 		body, meta = ( html_proc_pandoc(p, pandoc) if not rdrview
 			else html_proc_rdrview(p, rdrview, pandoc, pr_out, parser.error) )
+		html_proc_raw_meta(p, meta, ts_singlefile=opts.sft)
 		if pr := pp.body[n]: pr(body.strip())
 		if p_dst: p_epub = p_dst
 		else:
