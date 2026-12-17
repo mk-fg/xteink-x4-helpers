@@ -119,10 +119,12 @@ def epub_html_wrap(body, meta, no_hdr=False, img_proc=None):
 	doc = lxhtml.fragment_fromstring(body, lxhtml.HTMLParser())
 
 	## Fix html elements that don't work in simplistic HtmlSlimParser on eReader
-	for pre in doc.xpath('//pre|//code'): # reader app drops these - convert to <p>/<br>
-		p = '<br />'.join(html.escape(line) for line in pre.text_content().splitlines())
-		p = lxhtml.fragment_fromstring(f'<p>{p}</p>')
-		pre.getparent().replace(pre, p)
+	for blk in doc.xpath('//pre|//code'): # reader app drops these - convert to <p>/<br>
+		if blk.tag == 'code' and len(p := blk.text_content().splitlines()) == 1 and blk.tail:
+			tag, p = 'b', html.escape(p[0]) # sometimes <code> is used inline
+		else: tag, p = 'p', '<br />'.join(html.escape(line) for line in p)
+		(p := lxhtml.fragment_fromstring(f'<{tag}>{p}</{tag}>')).tail = blk.tail
+		blk.getparent().replace(blk, p)
 	for e in doc.xpath('//ul|//ol'): # single-item lists create persistent indent - reader bug
 		if len(lis := list(e.xpath('./li'))) != 1: continue
 		lis[0].drop_tag(); e.tag = 'div'
@@ -406,7 +408,7 @@ def main(args=None):
 					Non-src attributes on <img ...> tags get stripped to disable
 						any on-device scaling via width=/height= or other image tweaks.
 			 - Other media tags like <audio>/<video>/<source ...> are removed.
-			 - Reader-problematic <pre>/<code> tags replaced by <p> with <br/>-separated lines.
+			 - Reader-problematic multi-line <pre>/<code> tags replaced by <p> with <br/>-lines.
 			 - Single-item <ol>/<ul> lists are converted to <div> - reader-bug with stuck indents.
 			 - Header block with page title/URL and other discernable metadata is prepended into HTML.
 
